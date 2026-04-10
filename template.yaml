@@ -1,13 +1,13 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-    "Twitter Rekognition Demo - Lambdas \n"
+    "Twitter/X Rekognition Demo (X API v2) - Lambdas \n"
 Globals:
   Function:
     AutoPublishAlias: live
     Handler: index.handler
     MemorySize: 256
-    Runtime: python3.8
+    Runtime: python3.11
     Timeout: 120
     Tracing: Active
     Layers:
@@ -26,8 +26,8 @@ Parameters:
     Type: String
     Default: 'twitter-event-source'
     Description: >
-      This app assumes API keys needed to use the Twitter API are stored as SecureStrings in SSM Parameter Store under the prefix defined by
-      this parameter. See the app README for details.
+      This app assumes API keys needed to use the Twitter/X API are stored as SecureStrings in SSM Parameter Store under the prefix defined by
+      this parameter. Required parameters: consumer_key, consumer_secret, access_token, access_token_secret, and bearer_token. See the app README for details.
   PollingFrequencyInMinutes:
     Type: Number
     MinValue: 1
@@ -173,10 +173,10 @@ Resources:
       Description: requests awsxray emf
       ContentUri: ./layers/core
       CompatibleRuntimes:
-        - python3.8
+        - python3.11
       RetentionPolicy: Delete
     Metadata:
-      BuildMethod: python3.8
+      BuildMethod: python3.11
 
   PandasLayer:
     Type: AWS::Serverless::LayerVersion
@@ -184,10 +184,10 @@ Resources:
       Description: pandas numpy
       ContentUri: ./layers/pandas
       CompatibleRuntimes:
-        - python3.8
+        - python3.11
       RetentionPolicy: Delete
     Metadata:
-      BuildMethod: python3.8
+      BuildMethod: python3.11
 
   Poller:
     Type: AWS::Serverless::Function

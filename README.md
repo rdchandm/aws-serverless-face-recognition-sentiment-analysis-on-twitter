@@ -24,11 +24,11 @@ This app is deployed through AWS CloudFormation with an additional Vue.js applic
 - npm to be able to build the Vue.js app
 - [AWS cli](https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-install.html) to be able to interact with the AWS resources
 - AWS Account and permissition to create the resources.
-- Python 3.8 or Docker installed in your local machine.
+- Python 3.11 or Docker installed in your local machine.
 
 ### Step 1: Create the Twitter API keys
 
-1. The solution requires the following Twitter API Keys: Consumer Key (API Key, Consumer Secret (AP I Secret), Access Token, and Access Token Secret. The following steps walk you through registering the app with your Twitter account to create these values.
+1. The solution requires the following Twitter/X API Keys: Consumer Key (API Key), Consumer Secret (API Secret), Access Token, Access Token Secret, and Bearer Token. The app uses X API v2 via the tweepy library. The following steps walk you through registering the app with your Twitter/X account to create these values.
    - Create a Twitter account if you do not already have one
    - Register a new application with your Twitter account:
      - Go to https://developer.twitter.com/en/portal/projects-and-apps
@@ -43,10 +43,14 @@ This app is deployed through AWS CloudFormation with an additional Vue.js applic
      - From the detail page of your Twitter application, click the "Permissions" tab
      - Under the "Access" section, make sure "Read only" is selected and click the "Update Settings" button
    - Generate an access token:
-     - From the detail page of your Twitter application, click the "Keys and Access Tokens" tab
+     - From the detail page of your Twitter/X application, click the "Keys and Access Tokens" tab
      - On this tab, you will already see the Consumer Key (API Key) and Consumer Secret (API Secret) values required by the app.
      - Scroll down to the Access Token section and click "Create my access token"
      - You will now have the Access Token and Access Token Secret values required by the app.
+   - Generate a Bearer Token:
+     - From the detail page of your Twitter/X application, navigate to the "Keys and tokens" tab
+     - Under the "Authentication Tokens" section, generate a Bearer Token
+     - This token is required for X API v2 search endpoints
 
 2.  Store the keys as encrypted SecureString values in SSM Parameter Store. You can setup the required parameters via the AWS Console or using the following AWS CLI commands:
    
@@ -55,13 +59,14 @@ aws ssm put-parameter --name /twitter-event-source/consumer_key --value <your co
 aws ssm put-parameter --name /twitter-event-source/consumer_secret --value <your consumer secret value> --type SecureString --overwrite
 aws ssm put-parameter --name /twitter-event-source/access_token --value <your access token value> --type SecureString --overwrite
 aws ssm put-parameter --name /twitter-event-source/access_token_secret --value <your access token secret value> --type SecureString --overwrite
+aws ssm put-parameter --name /twitter-event-source/bearer_token --value <your bearer token value> --type SecureString --overwrite
   ```
 
 ### Step 2: Build all the solution's libraries dependencies
 
 1. The AWS Lambda functions requires libraries for their executions and SAM fetches and install them per each funtion. The *sam build* command creates a .aws-sam directory with the AWS SAM template, AWS Lambda function code, and any language-specific files and dependencies in a format ready to be deployed in the next step. 
    
-If you have Python 3.8 installed in your machine you can run:
+If you have Python 3.11 installed in your machine you can run:
    
 ```bash
 sam build
@@ -69,7 +74,7 @@ sam build
 
 Another option is to execute *sam build* using containers. It requires you to have docker installed :
 ```bash
-sam build --use-container --build-image amazon/aws-sam-cli-build-image-python3.8
+sam build --use-container --build-image amazon/aws-sam-cli-build-image-python3.11
 ```
 
 When the build finishes, you will receive a message like: 
