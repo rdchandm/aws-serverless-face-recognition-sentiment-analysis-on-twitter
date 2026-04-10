@@ -11,6 +11,8 @@ import requests
 import random
 import uuid
 from datetime import datetime, timedelta
+from time import sleep
+from botocore.exceptions import ClientError
 from aws_embedded_metrics import metric_scope
 from PIL import Image
 from io import BytesIO
@@ -26,7 +28,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 s3 = boto3.client('s3')
-comprehend = boto3.client('comprehend')
+bedrock = boto3.client('bedrock-runtime')
 firehose = boto3.client('firehose')
 
 male_names = ["Michael","Patrick","Stefan","Daniel","Thomas","Christoph","Dominik","Lukas","Philip","Florian","Manuel","Andreas","Alexander","Markus","Martin","Matthias","Christian","Mario","Bernhard","Johannes","Maximilian","Benjamin","Raphael","Peter","Christopher","René","Simon","Marco","Fabian","Julian","Marcel","Georg","Jakob","Tobias","Clemens","Robert","Oliver","Paul","Jürgen","Wolfgang","Felix","Josef","Hannes","Roman","Gerald","Sascha","Franz","Klaus","Pascal","Roland","Richard","Gregor","Harald","Gerhard","Armin","Gabriel","Marc","Alex","Alexis","Antonio","Austin","Beau","Beckett","Bentley","Brayden","Bryce","Caden","Caleb","Camden","Cameron","Carter","Casey","Cash","Charles","Charlie","Chase","Clark","Cohen","Connor","Cooper","David","Dawson","Declan","Dominic","Drake","Drew","Dylan","Edward","Eli","Elijah","Elliot","Emerson","Emmett","Ethan","Evan","Ezra","Felix","Gage","Gavin","Gus","Harrison","Hayden","Henry","Hudson","Hunter","Isaac","Jace","Jack","Jackson","Jacob","James","Jase","Jayden","John","Jonah","Joseph","Kai","Kaiden","Kingston","Levi","Liam","Logan","Lucas","Luke","Marcus","Mason","Matthew","Morgan","Nate","Nathan","Noah","Nolan","Oliver","Owen","Parker","Raphaël","Riley","Ryan","Samuel","Sebastian","Seth","Simon","Tanner","Taylor","Theo","Tristan","Turner","Ty","William","Wyatt"]
@@ -35,19 +37,47 @@ surnames = ["Silva","Lopez","Rodrigues","Jones","Martinez","Hernandez","Abbot","
 
 def GetDominantLanguage(tweet_text):
     language = "en"
-    score = 0
     try:                
         if len(tweet_text) > 25:
-            response = comprehend.detect_dominant_language(
-                Text=tweet_text
-            )
-            for l in response["Languages"]:
-                lcode = l["LanguageCode"]
-                lscore = l["Score"]
-                if lscore > score:
-                    score = lscore
-                    language = lcode
-            
+            request_body = json.dumps({
+                "anthropic_version": "bedrock-2023-05-31",
+                "max_tokens": 10,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Detect the dominant language of the following text and respond with ONLY the ISO 639-1 language code (e.g., \"en\", \"es\", \"fr\"). Text: " + tweet_text
+                    }
+                ]
+            })
+
+            retries = 0
+            while (retries < 5):
+                try:
+                    response = bedrock.invoke_model(
+                        modelId="anthropic.claude-3-haiku-20240307-v1:0",
+                        body=request_body,
+                        contentType="application/json",
+                        accept="application/json"
+                    )
+                    response_body = json.loads(response['body'].read())
+                    language = response_body['content'][0]['text'].strip().lower()
+                    break
+                except ClientError as e:
+                    error_code = e.response['Error']['Code']
+                    if error_code in ('ThrottlingException', 'ServiceUnavailableException', 'ModelTimeoutException'):
+                        retries = retries + 1
+                        logger.error(str(e))
+                        logger.info("sleeps: " + str(pow(2, retries) * 0.15))
+                        sleep(pow(2, retries) * 0.15)
+                        if retries == 5:
+                            logger.error("Error: GetDominantLanguage backoff limit")
+                            return language
+                        else:
+                            continue
+                    else:
+                        logger.error('Non-retryable error: ' + str(e))
+                        return language
+
             return language
 
         else:
@@ -58,17 +88,52 @@ def GetDominantLanguage(tweet_text):
         return language
 
 def GetSentiment(tweet_text, language_code):
+    valid_sentiments = ('POSITIVE', 'NEGATIVE', 'NEUTRAL', 'MIXED')
     try:
-        response = comprehend.detect_sentiment(
-            Text=tweet_text,
-            LanguageCode=language_code
-        )
+        request_body = json.dumps({
+            "anthropic_version": "bedrock-2023-05-31",
+            "max_tokens": 10,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Analyze the sentiment of the following text and respond with exactly one word: POSITIVE, NEGATIVE, NEUTRAL, or MIXED. Text: " + tweet_text
+                }
+            ]
+        })
 
-        return response["Sentiment"]
+        retries = 0
+        while (retries < 5):
+            try:
+                response = bedrock.invoke_model(
+                    modelId="anthropic.claude-3-haiku-20240307-v1:0",
+                    body=request_body,
+                    contentType="application/json",
+                    accept="application/json"
+                )
+                response_body = json.loads(response['body'].read())
+                sentiment = response_body['content'][0]['text'].strip().upper()
+                if sentiment not in valid_sentiments:
+                    return 'NEUTRAL'
+                return sentiment
+            except ClientError as e:
+                error_code = e.response['Error']['Code']
+                if error_code in ('ThrottlingException', 'ServiceUnavailableException', 'ModelTimeoutException'):
+                    retries = retries + 1
+                    logger.error(str(e))
+                    logger.info("sleeps: " + str(pow(2, retries) * 0.15))
+                    sleep(pow(2, retries) * 0.15)
+                    if retries == 5:
+                        logger.error("Error: GetSentiment backoff limit")
+                        return 'NEUTRAL'
+                    else:
+                        continue
+                else:
+                    logger.error('Non-retryable error: ' + str(e))
+                    return 'NEUTRAL'
 
     except Exception as e:
         logger.error('Something went wrong: ' + str(e))        
-        return 'Unknow'
+        return 'NEUTRAL'
     
 @metric_scope
 def handler(event, context, metrics):
@@ -88,7 +153,7 @@ def handler(event, context, metrics):
         fdata["first_name"] = 'NULL'
         fdata["last_name"] = 'NULL'
         logger.info('## Sentiment Analysis for ' + event_data["tweet_id"])
-        xray_recorder.begin_subsegment('## Comprehend Calls')
+        xray_recorder.begin_subsegment('## Bedrock Sentiment Analysis')
         language = GetDominantLanguage(event_data["full_text"])        
         sentiment = GetSentiment(event_data["full_text"],language)
         xray_recorder.end_subsegment()
